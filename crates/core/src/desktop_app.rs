@@ -10,12 +10,20 @@
 //! process to exit; it never force-kills. Launch is `open -b`. Only pid,
 //! parent pid and the executable path are read, never command lines.
 
+#[cfg(target_os = "macos")]
 use std::ffi::OsString;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(target_os = "macos")]
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use crate::error::{Error, Result, ToolFailure};
-use crate::procs::{ProcInfo, ProcessLister};
+#[cfg(target_os = "macos")]
+use crate::error::ToolFailure;
+use crate::error::{Error, Result};
+use crate::procs::ProcInfo;
+#[cfg(target_os = "macos")]
+use crate::procs::ProcessLister;
+#[cfg(target_os = "macos")]
 use crate::secret::{CommandRunner, ProcessRunner};
 
 /// Claude Desktop's bundle identifier.
@@ -96,11 +104,13 @@ pub trait DesktopApp {
     }
 }
 
+#[cfg(target_os = "macos")]
 /// The real Desktop: `ps`, `osascript`, `open`.
 pub struct SystemDesktopApp {
     pub desktop_dir: PathBuf,
 }
 
+#[cfg(target_os = "macos")]
 fn run_tool(program: &'static str, path: &str, args: Vec<OsString>) -> Result<()> {
     let fail = |code, class| Error::ExternalTool {
         program,
@@ -117,6 +127,7 @@ fn run_tool(program: &'static str, path: &str, args: Vec<OsString>) -> Result<()
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
 impl DesktopApp for SystemDesktopApp {
     fn running(&self) -> Result<Vec<ProcInfo>> {
         Ok(desktop_processes(

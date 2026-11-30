@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use std::ffi::OsString;
 use std::fmt;
 use std::io::{Read, Write};
+#[cfg(target_os = "macos")]
 use std::os::unix::ffi::OsStringExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -344,24 +345,28 @@ pub fn write_method(service: &str, account: &str, value: &[u8]) -> WriteMethod {
     }
 }
 
+#[cfg(target_os = "macos")]
 /// Keychain store backed by `/usr/bin/security`.
 pub struct SecurityCliStore<R: CommandRunner = ProcessRunner> {
     runner: R,
     program: &'static Path,
 }
 
+#[cfg(target_os = "macos")]
 impl SecurityCliStore<ProcessRunner> {
     pub fn new() -> Self {
         Self::with_runner(ProcessRunner)
     }
 }
 
+#[cfg(target_os = "macos")]
 impl Default for SecurityCliStore<ProcessRunner> {
     fn default() -> Self {
         Self::new()
     }
 }
 
+#[cfg(target_os = "macos")]
 impl<R: CommandRunner> SecurityCliStore<R> {
     pub fn with_runner(runner: R) -> Self {
         SecurityCliStore {
@@ -440,6 +445,7 @@ impl<R: CommandRunner> SecurityCliStore<R> {
     }
 }
 
+#[cfg(target_os = "macos")]
 impl<R: CommandRunner> SecurityCliStore<R> {
     /// Whether `security` shows the item in its hex form.
     fn printed_as_hex(&self, service: &str, account: &str) -> Result<bool> {
@@ -464,10 +470,12 @@ impl<R: CommandRunner> SecurityCliStore<R> {
     }
 }
 
+#[cfg(target_os = "macos")]
 fn printable(b: u8) -> bool {
     (0x20..=0x7e).contains(&b)
 }
 
+#[cfg(target_os = "macos")]
 /// The bytes `-w` output would stand for if `security` printed it as hex:
 /// non-empty, even length, lowercase hex digits only, and decoding to at
 /// least one byte `security` would not print as is.
@@ -487,6 +495,7 @@ fn hex_printed_candidate(out: &[u8]) -> Option<Secret> {
     Some(decoded)
 }
 
+#[cfg(target_os = "macos")]
 fn failure_class(out: &CmdOutput) -> ToolFailure {
     match out.code {
         None => ToolFailure::Signaled,
@@ -495,6 +504,7 @@ fn failure_class(out: &CmdOutput) -> ToolFailure {
     }
 }
 
+#[cfg(target_os = "macos")]
 impl<R: CommandRunner> SecretStore for SecurityCliStore<R> {
     fn get(&self, service: &str, account: &str) -> Result<Option<Secret>> {
         validate_name("keychain service", service)?;
@@ -566,8 +576,10 @@ impl<R: CommandRunner> SecretStore for SecurityCliStore<R> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    #[cfg(target_os = "macos")]
     use std::cell::RefCell;
 
+    #[cfg(target_os = "macos")]
     /// One recorded call to the fake `security`.
     #[derive(Debug, Clone)]
     pub struct Call {
@@ -576,6 +588,7 @@ pub(crate) mod tests {
         pub stdin: Option<Vec<u8>>,
     }
 
+    #[cfg(target_os = "macos")]
     /// A fake `security` backed by a map. Parses the `-i` line and the argv
     /// form, so tests check what was actually sent.
     #[derive(Default)]
@@ -595,6 +608,7 @@ pub(crate) mod tests {
         pub signaled: bool,
     }
 
+    #[cfg(target_os = "macos")]
     fn parse_i_line(line: &str) -> Option<(String, String, String)> {
         // add-generic-password -U -a "<a>" -s "<s>" -X "<hex>"\n
         let rest = line.strip_prefix("add-generic-password -U -a \"")?;
@@ -604,6 +618,7 @@ pub(crate) mod tests {
         Some((a.into(), s.into(), hex.into()))
     }
 
+    #[cfg(target_os = "macos")]
     impl FakeSecurity {
         fn store(&self, a: String, s: String, hex: &str) {
             if self.drop_writes {
@@ -617,6 +632,7 @@ pub(crate) mod tests {
         }
     }
 
+    #[cfg(target_os = "macos")]
     impl CommandRunner for FakeSecurity {
         fn run(
             &self,
@@ -731,6 +747,7 @@ pub(crate) mod tests {
     const SVC: &str = "claude-multi-auth-test";
     const ACCT: &str = "tester";
 
+    #[cfg(target_os = "macos")]
     /// Payload whose `security -i` line is exactly `len` chars. `extra` adds
     /// one char via an odd-length service name (hex is always even).
     fn payload_for_line_len(len: usize) -> (String, Vec<u8>) {
@@ -756,6 +773,7 @@ pub(crate) mod tests {
         );
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn stdin_at_4032_argv_at_4033() {
         for (len, want) in [
@@ -806,6 +824,7 @@ pub(crate) mod tests {
         }
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn dropped_write_is_not_verified() {
         let store = SecurityCliStore::with_runner(FakeSecurity {
@@ -818,6 +837,7 @@ pub(crate) mod tests {
         assert!(matches!(err, Error::WriteNotVerified { .. }));
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn mismatched_read_back_is_not_verified() {
         for big in [false, true] {
@@ -831,6 +851,7 @@ pub(crate) mod tests {
         }
     }
 
+    #[cfg(target_os = "macos")]
     /// Values `security -w` prints as hex, and printable values that look
     /// like hex, both read back as stored.
     fn hex_shaped_values() -> Vec<Vec<u8>> {
@@ -849,6 +870,7 @@ pub(crate) mod tests {
         ]
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn values_printed_as_hex_round_trip() {
         for v in hex_shaped_values() {
@@ -858,6 +880,7 @@ pub(crate) mod tests {
         }
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     #[ignore = "writes the real login Keychain (test service only)"]
     fn real_keychain_round_trips_values_printed_as_hex() {
@@ -869,6 +892,7 @@ pub(crate) mod tests {
         store.delete(SVC, ACCT).unwrap();
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn get_strips_exactly_one_newline_and_44_is_none() {
         let fake = FakeSecurity::default();
@@ -885,6 +909,7 @@ pub(crate) mod tests {
         );
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn binary_value_with_trailing_newline_round_trips_byte_exact() {
         for v in [
@@ -907,6 +932,7 @@ pub(crate) mod tests {
         assert_eq!(line.capacity(), line.len());
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn delete_reports_presence() {
         let store = SecurityCliStore::with_runner(FakeSecurity::default());
@@ -915,6 +941,7 @@ pub(crate) mod tests {
         assert!(!store.delete(SVC, ACCT).unwrap());
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn errors_carry_only_program_sub_code() {
         let store = SecurityCliStore::with_runner(FakeSecurity {
@@ -943,6 +970,7 @@ pub(crate) mod tests {
         }
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn names_with_quotes_or_newlines_rejected() {
         let store = SecurityCliStore::with_runner(FakeSecurity::default());
@@ -984,6 +1012,7 @@ pub(crate) mod tests {
         assert_eq!(classify_stderr(b""), ToolFailure::Other);
     }
 
+    #[cfg(unix)]
     /// Real process: stdin write to a child that exits at once must not
     /// leave it unreaped or panic.
     #[test]
@@ -998,6 +1027,7 @@ pub(crate) mod tests {
         assert_eq!(out.stdout.expose(), b"hi\n");
     }
 
+    #[cfg(target_os = "macos")]
     /// Real Keychain, service `claude-multi-auth-test` only, dummy data.
     /// Run with `cargo test -p cma-core -- --ignored keychain`.
     mod real_keychain {
@@ -1078,21 +1108,25 @@ pub(crate) mod tests {
 
     mod leak {
         use super::*;
+        #[cfg(target_os = "macos")]
         use crate::registry::{Registry, claude_oauth_fingerprint};
         use proptest::prelude::*;
         use regex::Regex;
 
+        #[cfg(target_os = "macos")]
         fn assert_clean(out: &str, secret: &str) {
             assert!(!out.contains(secret), "secret leaked: {out}");
             let long_hex = Regex::new(r"[0-9a-fA-F]{33,}").unwrap();
             assert!(!long_hex.is_match(out), "long hex run: {out}");
         }
 
+        #[cfg(target_os = "macos")]
         fn check(e: &Error, secret: &str) {
             assert_clean(&format!("{e:?}"), secret);
             assert_clean(&format!("{e}"), secret);
         }
 
+        #[cfg(target_os = "macos")]
         fn fake(secret: &str) -> FakeSecurity {
             FakeSecurity {
                 noise: secret.as_bytes().to_vec(),
@@ -1103,6 +1137,7 @@ pub(crate) mod tests {
         proptest! {
             #![proptest_config(ProptestConfig::with_cases(64))]
 
+            #[cfg(target_os = "macos")]
             #[test]
             fn no_secret_in_debug_or_display(secret in "[0-9a-f]{33,600}", code in (1i32..200).prop_filter("not 44", |c| *c != EXIT_ITEM_NOT_FOUND)) {
                 let sec = Secret::new(secret.as_bytes().to_vec());

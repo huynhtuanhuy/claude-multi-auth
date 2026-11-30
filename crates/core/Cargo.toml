@@ -27,18 +27,29 @@ hex = "0.4.3"
 time = { version = "0.3.54", features = ["formatting", "macros"] }
 zeroize = { version = "1.9.0", features = ["derive"] }
 regex = "1.13.1"
-# Safe getuid() and O_NOFOLLOW without `unsafe` (the workspace forbids it).
-# Already in the tree through tempfile.
-rustix = { version = "1.1.4", features = ["process", "fs"] }
-# SIGINT during the isolated `claude auth login`: set a flag so the cleanup
-# guard runs (a second Ctrl-C terminates).
-signal-hook = "0.3.18"
 # OAuth usage/token/profile requests. Declared here instead of through the
 # workspace entry because default features must be off: rustls with the
 # `ring` provider (no aws-lc-rs, so no cmake), blocking API (its own tokio
 # runtime), no cookies/compression.
 reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "rustls-no-provider", "http2", "system-proxy"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+
+[target.'cfg(unix)'.dependencies]
+# Safe getuid() and O_NOFOLLOW without `unsafe` (the workspace forbids it).
+# Already in the tree through tempfile.
+rustix = { version = "1.1.4", features = ["process", "fs"] }
+# SIGINT during the isolated `claude auth login`: set a flag so the cleanup
+# guard runs (a second Ctrl-C terminates).
+signal-hook = "0.3.18"
+
+[target.'cfg(windows)'.dependencies]
+# Volume serial and file index of a path (the Windows dev/ino), without
+# `unsafe`.
+file-id = "0.2"
+# Process list and start times without `ps`. Only the process API.
+sysinfo = { version = "0.40", default-features = false, features = ["system"] }
+# Windows Credential Manager as cma's secret store.
+keyring = { version = "3", default-features = false, features = ["windows-native"] }
 
 [dev-dependencies]
 proptest = "1"

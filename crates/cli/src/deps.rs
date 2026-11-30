@@ -8,16 +8,24 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use cma_core::cli_target::{Ctx, system_now_ms};
-use cma_core::desktop_app::{DesktopApp, SystemDesktopApp};
+use cma_core::desktop_app::DesktopApp;
+#[cfg(target_os = "macos")]
+use cma_core::desktop_app::SystemDesktopApp;
 use cma_core::http::{HttpClient, HttpProfileClient, Request, ReqwestClient, Response};
 use cma_core::lock::{ClaudeStorageLock, StorageGuard, StorageLockAcquirer};
-use cma_core::login::{
-    ClaudeLoginSpawner, ClaudeLoginSpawnerToStderr, DumpKeychainLister, ItemLister, LoginSpawner,
-};
+#[cfg(target_os = "macos")]
+use cma_core::login::DumpKeychainLister;
+use cma_core::login::{ClaudeLoginSpawner, ClaudeLoginSpawnerToStderr, ItemLister, LoginSpawner};
 use cma_core::paths::{Env, Paths, SystemEnv};
-use cma_core::procs::{ProcessLister, PsLister};
+use cma_core::procs::ProcessLister;
+#[cfg(target_os = "macos")]
+use cma_core::procs::PsLister;
 use cma_core::refresh::{NetCtx, client_id};
-use cma_core::secret::{SecretStore, SecurityCliStore};
+use cma_core::secret::SecretStore;
+#[cfg(target_os = "macos")]
+use cma_core::secret::SecurityCliStore;
+#[cfg(not(target_os = "macos"))]
+use unsupported::{DumpKeychainLister, PsLister, SecurityCliStore, SystemDesktopApp};
 
 use crate::output::CliError;
 
@@ -249,5 +257,80 @@ impl Drop for TimedGuard {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .push(self.since.elapsed());
+    }
+}
+
+/// Stand-ins for the macOS backends (Keychain, `ps`, `osascript`/`open`)
+/// on other systems: every call fails with `unsupported`, so a command
+/// reports what is missing instead of touching anything.
+// TODO(windows-port): Credential Manager store, process list and Desktop
+// control for Windows.
+#[cfg(not(target_os = "macos"))]
+mod unsupported {
+    use std::path::PathBuf;
+
+    use cma_core::desktop_app::DesktopApp;
+    use cma_core::login::ItemLister;
+    use cma_core::procs::{ProcInfo, ProcessLister};
+    use cma_core::secret::{Secret, SecretStore};
+    use cma_core::{Error, Result};
+
+    fn unsupported<T>(what: &str) -> Result<T> {
+        Err(Error::Unsupported(format!("{what} on this system")))
+    }
+
+    pub struct SecurityCliStore;
+
+    impl SecurityCliStore {
+        pub fn new() -> Self {
+            SecurityCliStore
+        }
+    }
+
+    impl SecretStore for SecurityCliStore {
+        fn get(&self, _service: &str, _account: &str) -> Result<Option<Secret>> {
+            unsupported("the secret store")
+        }
+        fn set(&self, _service: &str, _account: &str, _value: &Secret) -> Result<()> {
+            unsupported("the secret store")
+        }
+        fn delete(&self, _service: &str, _account: &str) -> Result<bool> {
+            unsupported("the secret store")
+        }
+    }
+
+    pub struct DumpKeychainLister;
+
+    impl ItemLister for DumpKeychainLister {
+        fn list(&self, _prefix: &str) -> Result<Vec<(String, String)>> {
+            unsupported("listing secret store items")
+        }
+    }
+
+    pub struct PsLister;
+
+    impl ProcessLister for PsLister {
+        fn list(&self) -> Result<Vec<ProcInfo>> {
+            unsupported("listing processes")
+        }
+    }
+
+    pub struct SystemDesktopApp {
+        pub desktop_dir: PathBuf,
+    }
+
+    impl DesktopApp for SystemDesktopApp {
+        fn running(&self) -> Result<Vec<ProcInfo>> {
+            unsupported(&format!(
+                "finding Claude Desktop ({})",
+                self.desktop_dir.display()
+            ))
+        }
+        fn quit(&self) -> Result<()> {
+            unsupported("quitting Claude Desktop")
+        }
+        fn launch(&self) -> Result<()> {
+            unsupported("launching Claude Desktop")
+        }
     }
 }

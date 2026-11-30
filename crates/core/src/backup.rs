@@ -17,7 +17,6 @@
 //! live `Claude Code-credentials` item that check and the write happen inside
 //! Claude Code's `.storage-write` lock (see [`crate::lock`] for the order).
 
-use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Component, Path, PathBuf};
 use std::sync::LazyLock;
 
@@ -487,16 +486,12 @@ impl<'a> Backup<'a> {
             });
         }
         let root = paths.backups_dir();
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&root)
-            .map_err(|e| Error::io(&root, e))?;
+        crate::platform::create_private_dir_all(&root).map_err(|e| Error::io(&root, e))?;
         let mut tries = 0;
         let (id, dir) = loop {
             let id = new_id(op);
             let dir = root.join(&id);
-            match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
+            match crate::platform::create_private_dir(&dir) {
                 Ok(()) => break (id, dir),
                 // Same op within the same second: wait for the next second.
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && tries < 3 => {
@@ -814,10 +809,7 @@ impl<'a> Backup<'a> {
             Some(b) => {
                 let rel = format!("files/{}", self.manifest.entries.len());
                 let files = self.dir.join("files");
-                std::fs::DirBuilder::new()
-                    .recursive(true)
-                    .mode(0o700)
-                    .create(&files)
+                crate::platform::create_private_dir_all(&files)
                     .map_err(|e| Error::io(&files, e))?;
                 fsutil::atomic_write_mode(&self.dir.join(&rel), b, 0o600)?;
                 Some(rel)
@@ -936,10 +928,7 @@ impl<'a> Backup<'a> {
         self.save()?;
         for (from, to) in &checked {
             if let Some(parent) = to.parent() {
-                std::fs::DirBuilder::new()
-                    .recursive(true)
-                    .mode(0o700)
-                    .create(parent)
+                crate::platform::create_private_dir_all(parent)
                     .map_err(|e| Error::io(parent, e))?;
             }
             std::fs::rename(from, to).map_err(|e| Error::io(from, e))?;
@@ -987,7 +976,7 @@ pub fn tree_sig(path: &Path) -> Result<String> {
         let m = std::fs::symlink_metadata(&p).map_err(|e| Error::io(&p, e))?;
         count += 1;
         size += m.len();
-        let mt = i128::from(m.mtime()) * 1_000_000_000 + i128::from(m.mtime_nsec());
+        let mt = crate::platform::mtime_ns(&m);
         newest = newest.max(mt);
         if m.is_dir() {
             for e in std::fs::read_dir(&p).map_err(|e| Error::io(&p, e))? {

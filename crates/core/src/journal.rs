@@ -625,6 +625,7 @@ mod tests {
         let back = read(&p).unwrap().unwrap();
         assert_eq!(back.extra["future"], 1);
         assert_eq!(back.steps_done, vec!["one"]);
+        #[cfg(unix)]
         assert_eq!(
             fsutil::existing_mode(&p.journal_file()).unwrap(),
             Some(0o600)

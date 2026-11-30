@@ -14,6 +14,10 @@
 //! cargo run -p cma-core --example cli_target_dev -- export <dir> <query>... --yes
 //! cargo run -p cma-core --example cli_target_dev -- import <path> [--alias A] [--replace | --json]
 //! ```
+//!
+//! macOS only: elsewhere it prints that and exits.
+
+#![cfg_attr(not(target_os = "macos"), allow(dead_code, unused_imports))]
 
 use std::io::{BufRead, Write};
 use std::path::Path;
@@ -22,11 +26,15 @@ use std::process::ExitCode;
 use cma_core::cli_target::{Ctx, LiveTarget, Warning, oauth_fingerprint, oauth_of, system_now_ms};
 use cma_core::identity::{ProfileClient, Resolved, resolve};
 use cma_core::lock::ClaudeStorageLock;
+#[cfg(target_os = "macos")]
 use cma_core::login::{ClaudeLoginSpawner, DumpKeychainLister, LoginOpts, login};
 use cma_core::paths::{Paths, SystemEnv};
+#[cfg(target_os = "macos")]
 use cma_core::procs::{PsLister, running_cli_sessions};
+#[cfg(target_os = "macos")]
 use cma_core::profile_curl::CurlProfileClient;
 use cma_core::registry::Registry;
+#[cfg(target_os = "macos")]
 use cma_core::secret::SecurityCliStore;
 use cma_core::switch::{Confirm, SwitchOpts, switch_cli};
 use cma_core::{Error, Result, account, selector, sync, transfer};
@@ -75,6 +83,7 @@ fn key_for(reg: &Registry, query: &str) -> Result<String> {
     Ok(selector::select(&reg.accounts, query)?.key.clone())
 }
 
+#[cfg(target_os = "macos")]
 fn status(ctx: &Ctx<'_>, profile: &dyn ProfileClient) -> Result<()> {
     let live = LiveTarget::from_env(ctx.env)?;
     println!(
@@ -131,6 +140,7 @@ fn status(ctx: &Ctx<'_>, profile: &dyn ProfileClient) -> Result<()> {
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
 fn run(args: &[String]) -> Result<()> {
     let env = SystemEnv;
     let paths = Paths::from_env(&env)?;
@@ -277,6 +287,7 @@ fn run(args: &[String]) -> Result<()> {
     }
 }
 
+#[cfg(target_os = "macos")]
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match run(&args) {
@@ -290,4 +301,10 @@ fn main() -> ExitCode {
             }
         }
     }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn main() -> ExitCode {
+    eprintln!("cli_target_dev drives the macOS Keychain and runs on macOS only");
+    ExitCode::FAILURE
 }

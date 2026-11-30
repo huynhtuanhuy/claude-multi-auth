@@ -807,15 +807,27 @@ pub fn link_status(link: &Path, ours: Option<&Path>) -> Value {
 
 /// The filesystem calls Install CLI makes after the first rename, so tests
 /// can inject failures.
+#[cfg_attr(not(unix), allow(dead_code))]
 pub struct InstallFs<'a> {
     /// Atomically exchange two paths (`RENAME_SWAP`).
     pub swap: &'a dyn Fn(&Path, &Path) -> std::io::Result<()>,
     pub read_link: &'a dyn Fn(&Path) -> std::io::Result<PathBuf>,
 }
 
+#[cfg(unix)]
 fn real_swap(a: &Path, b: &Path) -> std::io::Result<()> {
     use rustix::fs::{CWD, RenameFlags, renameat_with};
     renameat_with(CWD, a, CWD, b, RenameFlags::EXCHANGE).map_err(Into::into)
+}
+
+/// Windows has no `RENAME_SWAP`.
+// TODO(windows-port): Install CLI on Windows.
+#[cfg(not(unix))]
+fn real_swap(_a: &Path, _b: &Path) -> std::io::Result<()> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "swapping two paths atomically",
+    ))
 }
 
 pub const REAL_FS: InstallFs<'static> = InstallFs {
@@ -832,6 +844,7 @@ pub fn install_link(
     install_link_with(bin, home, replace, &REAL_FS)
 }
 
+#[cfg(unix)]
 /// A link made under a temporary name is renamed into place only when
 /// nothing is there (`RENAME_EXCL`). Otherwise, if a symlink is there, the
 /// user is asked (also when its target cannot be read), then the two are
@@ -921,6 +934,22 @@ pub fn install_link_with(
     }
 }
 
+/// Install CLI is not available on Windows yet.
+// TODO(windows-port): Install CLI on Windows.
+#[cfg(not(unix))]
+pub fn install_link_with(
+    _bin: &Path,
+    _home: &Path,
+    _replace: &dyn Fn(Option<&Path>) -> bool,
+    _fs: &InstallFs<'_>,
+) -> Result<PathBuf, Value> {
+    Err(error_doc(
+        "unsupported",
+        "Install CLI is not available on this system yet",
+        None,
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -980,10 +1009,13 @@ mod tests {
         assert!(check_backup_id("").is_err());
     }
 
+    #[cfg(unix)]
     fn never(_: Option<&Path>) -> bool {
         panic!("asked to replace a link")
     }
 
+    // TODO(windows-port): Windows twins with Install CLI on Windows.
+    #[cfg(unix)]
     #[test]
     fn install_creates_a_link_and_leaves_other_files_alone() {
         let d = tempfile::tempdir().unwrap();
@@ -1009,6 +1041,7 @@ mod tests {
         assert_eq!(leftovers.len(), 1, "{leftovers:?}");
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_link_to_another_cma_is_replaced_only_after_asking() {
         let d = tempfile::tempdir().unwrap();
@@ -1037,6 +1070,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     /// A link to another cma, with the setup the swap tests share.
     fn foreign_link() -> (tempfile::TempDir, PathBuf, PathBuf, PathBuf) {
         let d = tempfile::tempdir().unwrap();
@@ -1046,6 +1080,7 @@ mod tests {
         (d, theirs, ours, link)
     }
 
+    #[cfg(unix)]
     fn entries(dir: &Path) -> Vec<String> {
         let mut v: Vec<String> = std::fs::read_dir(dir)
             .unwrap()
@@ -1055,6 +1090,7 @@ mod tests {
         v
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_file_that_replaces_the_link_during_the_question_is_put_back() {
         let (d, _theirs, ours, link) = foreign_link();
@@ -1070,6 +1106,7 @@ mod tests {
         assert_eq!(entries(link.parent().unwrap()), ["cma"]);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_different_link_placed_during_the_question_is_put_back() {
         let (d, _theirs, ours, link) = foreign_link();
@@ -1086,6 +1123,7 @@ mod tests {
         assert_eq!(entries(link.parent().unwrap()), ["cma"]);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_failed_swap_back_keeps_the_previous_entry_and_names_it() {
         let (d, _theirs, ours, link) = foreign_link();
@@ -1121,6 +1159,7 @@ mod tests {
         assert_eq!(std::fs::read_link(&link).unwrap(), ours);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_link_whose_target_cannot_be_read_is_still_asked_about() {
         let (d, _theirs, ours, link) = foreign_link();

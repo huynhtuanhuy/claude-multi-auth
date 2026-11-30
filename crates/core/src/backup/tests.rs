@@ -818,6 +818,8 @@ fn kc_entry(acct: Option<String>) -> Entry {
     }
 }
 
+// TODO(windows-port): Windows twin with a reparse point.
+#[cfg(unix)]
 #[test]
 fn manifest_with_dotdot_or_outside_path_rejected() {
     let t = tempfile::tempdir().unwrap();
@@ -896,6 +898,8 @@ fn manifest_with_dotdot_or_outside_path_rejected() {
     ));
 }
 
+// TODO(windows-port): Windows twin with a reparse point.
+#[cfg(unix)]
 #[test]
 fn symlinked_backup_dir_and_missing_backup_rejected() {
     let t = tempfile::tempdir().unwrap();
@@ -1059,6 +1063,8 @@ fn clean_skips_unreadable_or_newer_manifests() {
 
 /// `{:?}` and `{}` of every core error variant reachable with secret
 /// values in the inputs never contain the secret.
+// TODO(windows-port): needs the symlink and unsafe_home variants on Windows.
+#[cfg(unix)]
 mod leak {
     use super::*;
     use proptest::prelude::*;

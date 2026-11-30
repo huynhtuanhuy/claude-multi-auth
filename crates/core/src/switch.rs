@@ -590,9 +590,11 @@ mod tests {
 
     #[test]
     fn switch_replaces_only_claude_ai_oauth_and_oauth_account() {
+        #[cfg(unix)]
         use std::os::unix::fs::PermissionsExt;
         let (w, a, b) = setup();
         let before = w.live_bytes().unwrap();
+        #[cfg(unix)]
         std::fs::set_permissions(&w.paths.claude_json, std::fs::Permissions::from_mode(0o644))
             .unwrap();
         let ctx = w.ctx();
@@ -619,6 +621,7 @@ mod tests {
         assert_eq!(cj["projects"]["/p"]["k"], 1);
         assert_eq!(cj["oauthAccount"]["accountUuid"], "B");
         assert_eq!(cj["oauthAccount"]["emailAddress"], "b@x");
+        #[cfg(unix)]
         assert_eq!(
             crate::fsutil::existing_mode(&w.paths.claude_json).unwrap(),
             Some(0o644),

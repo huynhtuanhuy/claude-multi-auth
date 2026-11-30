@@ -16,7 +16,9 @@ pub mod journal;
 pub mod lock;
 pub mod login;
 pub mod paths;
+pub mod platform;
 pub mod procs;
+#[cfg(target_os = "macos")]
 pub mod profile_curl;
 pub mod refresh;
 pub mod registry;

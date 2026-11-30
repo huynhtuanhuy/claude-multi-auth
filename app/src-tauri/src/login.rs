@@ -12,8 +12,6 @@
 //! touches another login's files.
 
 use std::collections::BTreeSet;
-use std::fs::DirBuilder;
-use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime};
@@ -159,7 +157,7 @@ fn nonce() -> String {
 }
 
 fn private_dir(dir: &Path, exclusive: bool) -> Result<(), Value> {
-    match DirBuilder::new().mode(0o700).create(dir) {
+    match cma_core::platform::create_private_dir(dir) {
         Ok(()) => {}
         Err(e) if !exclusive && e.kind() == std::io::ErrorKind::AlreadyExists => {}
         Err(e) => return Err(io_doc("could not create", dir, e)),
@@ -216,7 +214,7 @@ pub fn prepare(paths: &Paths, args: &LoginArgs, bin: &Path) -> Result<RunFiles, 
     let write = || -> Result<(), Value> {
         fsutil::atomic_write_mode(&f.args, &body, 0o600)
             .map_err(|e| io_doc("could not write", &f.args, e))?;
-        std::os::unix::fs::symlink(bin, &f.bin).map_err(|e| io_doc("could not link", &f.bin, e))?;
+        link_cma(bin, &f.bin).map_err(|e| io_doc("could not link", &f.bin, e))?;
         fsutil::atomic_write_mode(&f.script, script.as_bytes(), 0o700)
             .map_err(|e| io_doc("could not write", &f.script, e))
     };
@@ -225,6 +223,22 @@ pub fn prepare(paths: &Paths, args: &LoginArgs, bin: &Path) -> Result<RunFiles, 
         return Err(e);
     }
     Ok(f)
+}
+
+/// The `cma` symlink in a login's directory.
+#[cfg(unix)]
+fn link_cma(bin: &Path, link: &Path) -> std::io::Result<()> {
+    std::os::unix::fs::symlink(bin, link)
+}
+
+/// Add account is not available on Windows yet.
+// TODO(windows-port): a login launcher for Windows.
+#[cfg(not(unix))]
+fn link_cma(_bin: &Path, _link: &Path) -> std::io::Result<()> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "linking the cma binary for a login",
+    ))
 }
 
 /// Which accounts and stored logins exist now (to tell what a login added).
@@ -394,7 +408,8 @@ pub fn clear_stale(paths: &Paths, max_age: Duration) {
     }
 }
 
-#[cfg(test)]
+// TODO(windows-port): Windows twins with the Windows login launcher.
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use cma_core::paths::MapEnv;

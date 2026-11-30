@@ -4,10 +4,15 @@
 //! never command lines, which can hold secrets of other processes.
 
 use std::collections::HashMap;
+#[cfg(target_os = "macos")]
 use std::ffi::OsString;
+#[cfg(target_os = "macos")]
 use std::path::Path;
 
-use crate::error::{Error, Result, ToolFailure};
+use crate::error::Result;
+#[cfg(target_os = "macos")]
+use crate::error::{Error, ToolFailure};
+#[cfg(target_os = "macos")]
 use crate::secret::{CommandRunner, ProcessRunner};
 
 /// Warning shown before a CLI switch while sessions run (observed
@@ -27,10 +32,12 @@ pub trait ProcessLister {
     fn list(&self) -> Result<Vec<ProcInfo>>;
 }
 
+#[cfg(target_os = "macos")]
 /// `/bin/ps -axo pid=,ppid=,comm=`.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct PsLister;
 
+#[cfg(target_os = "macos")]
 impl ProcessLister for PsLister {
     fn list(&self) -> Result<Vec<ProcInfo>> {
         let args: Vec<OsString> = vec!["-axo".into(), "pid=,ppid=,comm=".into()];
@@ -119,6 +126,7 @@ pub enum ProcStart {
     Unknown,
 }
 
+#[cfg(target_os = "macos")]
 /// `ps -o lstart= -p <pid>` with a cleared environment and the C locale, so
 /// the text is the same whoever runs it. `ambient` is applied before the C
 /// locale is forced (tests pass a foreign locale there to show it cannot
@@ -160,6 +168,7 @@ pub fn probe_start(pid: u32) -> ProcStart {
     probe_start_with(pid, &[])
 }
 
+#[cfg(target_os = "macos")]
 fn probe_start_with(pid: u32, ambient: &[(&str, &str)]) -> ProcStart {
     let Some(p) = i32::try_from(pid)
         .ok()
@@ -173,6 +182,14 @@ fn probe_start_with(pid: u32, ambient: &[(&str, &str)]) -> ProcStart {
         return ProcStart::Gone;
     }
     ps_lstart(pid, ambient)
+}
+
+/// Start times are not read on Windows yet: every process counts as
+/// running, which keeps a journal owner alive.
+// TODO(windows-port): probe with sysinfo.
+#[cfg(not(target_os = "macos"))]
+fn probe_start_with(_pid: u32, _ambient: &[(&str, &str)]) -> ProcStart {
+    ProcStart::Unknown
 }
 
 /// When process `pid` started, as [`probe_start`] reads it (`None` when it
@@ -192,6 +209,7 @@ pub fn running_cli_sessions(lister: &dyn ProcessLister) -> Result<Vec<u32>> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::error::{Error, ToolFailure};
 
     /// Fixed process table.
     #[derive(Default)]
@@ -259,6 +277,7 @@ pub(crate) mod tests {
         assert_eq!(cli_sessions(&procs, 0), vec![7]);
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn start_time_ignores_the_callers_locale() {
         let me = std::process::id();
@@ -275,6 +294,7 @@ pub(crate) mod tests {
         );
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn a_finished_process_is_definitely_gone() {
         let mut c = std::process::Command::new("/usr/bin/true").spawn().unwrap();
@@ -283,6 +303,7 @@ pub(crate) mod tests {
         assert_eq!(probe_start(pid), ProcStart::Gone);
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn real_ps_runs() {
         // Read-only: lists pids and executable names only.

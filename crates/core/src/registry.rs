@@ -291,6 +291,7 @@ mod tests {
         assert_eq!(back["accounts"][0]["usage"]["future_usage"], 2);
         assert_eq!(back["desktop"][0]["future_desk"], "d");
         assert_eq!(Registry::load(&p).unwrap(), r);
+        #[cfg(unix)]
         assert_eq!(fsutil::existing_mode(&p).unwrap(), Some(0o600));
     }
 
