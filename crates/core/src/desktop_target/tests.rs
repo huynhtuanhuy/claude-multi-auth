@@ -3,6 +3,8 @@
 //! HOME, a scripted Desktop and `MemoryStore`. Nothing here touches the
 //! real Desktop dir or starts/quits the real Desktop.
 
+#[cfg(unix)]
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -291,10 +293,12 @@ fn link_and_switch_round_trip_merges_config_and_keeps_secrets_off_disk() {
     // B's login is stored: paths on disk (0700 dirs), values in the Keychain.
     let sb = store_dir(&w.paths, B).unwrap();
     assert_eq!(read(&sb.join("files/Cookies")), "COOKIES-B");
+    #[cfg(unix)]
     assert_eq!(
         fsutil::existing_mode(&sb.join(SNAPSHOT_FILE)).unwrap(),
         Some(0o600)
     );
+    #[cfg(unix)]
     for dir in [store_root(&w.paths), sb.clone(), sb.join("files")] {
         assert_eq!(
             std::fs::metadata(&dir).unwrap().mode() & 0o777,

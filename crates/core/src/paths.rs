@@ -5,12 +5,12 @@
 //! forbids).
 
 use std::collections::HashMap;
-use std::fs::DirBuilder;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Path, PathBuf};
+#[cfg(unix)]
 use std::process::{Command, Stdio};
 
 use crate::error::{Error, Result};
+use crate::platform;
 
 /// Directory name of cma's home under `$HOME`.
 pub const CMA_DIR_NAME: &str = ".claude-multi-auth";
@@ -82,7 +82,7 @@ impl Paths {
     }
 
     pub fn from_env(env: &dyn Env) -> Result<Self> {
-        let home = match env.var("HOME").filter(|h| !h.is_empty()) {
+        let home = match home_var(env) {
             Some(h) => PathBuf::from(h),
             None => dirs::home_dir().ok_or_else(|| Error::NotFound("home directory".into()))?,
         };
@@ -106,7 +106,7 @@ impl Paths {
             Some(s) => PathBuf::from(s),
             None => claude_config_dir.clone(),
         };
-        let desktop_dir = home.join("Library/Application Support/Claude");
+        let desktop_dir = default_desktop_dir(&home);
         Ok(Paths {
             home,
             cma_home,
@@ -138,13 +138,12 @@ impl Paths {
     /// Create cma's home (0700) if missing, then verify it is a real
     /// directory owned by the current user with mode 0700. Returns warnings.
     pub fn ensure_cma_home(&self) -> Result<Vec<String>> {
+        #[cfg_attr(not(unix), allow(unused_mut))]
         let mut warnings = Vec::new();
         match std::fs::symlink_metadata(&self.cma_home) {
             Ok(_) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                DirBuilder::new()
-                    .mode(0o700)
-                    .create(&self.cma_home)
+                platform::create_private_dir(&self.cma_home)
                     .map_err(|e| Error::io(&self.cma_home, e))?;
             }
             Err(e) => return Err(Error::io(&self.cma_home, e)),
@@ -152,6 +151,7 @@ impl Paths {
         verify_private_dir(&self.cma_home)?;
         // Retried on every run until it succeeds once; the marker records
         // success so `tmutil` is not spawned each time.
+        #[cfg(unix)]
         if !self.home_overridden && !self.tm_marker().exists() {
             if exclude_from_time_machine(&self.cma_home) {
                 let _ = crate::fsutil::atomic_write_mode(&self.tm_marker(), b"", 0o600);
@@ -166,6 +166,7 @@ impl Paths {
     }
 
     /// Marker written once the Time Machine exclusion succeeded.
+    #[cfg(unix)]
     fn tm_marker(&self) -> PathBuf {
         self.cma_home.join(TM_EXCLUDED_MARKER)
     }
@@ -188,21 +189,34 @@ pub fn verify_private_dir(path: &Path) -> Result<()> {
     if !meta.is_dir() {
         return Err(unsafe_home("is not a directory".into()));
     }
-    let uid = rustix::process::getuid().as_raw();
-    if meta.uid() != uid {
-        return Err(unsafe_home(format!(
-            "owned by uid {}, not {}",
-            meta.uid(),
-            uid
-        )));
-    }
-    let mode = meta.mode() & 0o777;
-    if mode != 0o700 {
-        return Err(unsafe_home(format!("mode is {mode:o}, expected 700")));
-    }
-    Ok(())
+    platform::check_private_dir(path, &meta)
 }
 
+/// The home directory from the environment. Unix: `HOME`. Windows:
+/// `USERPROFILE`, then `HOME` (Git Bash sets `HOME` to an MSYS-style path,
+/// while Claude Code uses `os.homedir()`, which is `USERPROFILE`).
+fn home_var(env: &dyn Env) -> Option<String> {
+    #[cfg(windows)]
+    if let Some(h) = env.var("USERPROFILE").filter(|h| !h.is_empty()) {
+        return Some(h);
+    }
+    env.var("HOME").filter(|h| !h.is_empty())
+}
+
+/// Claude Desktop's data directory under `home`.
+#[cfg(not(windows))]
+fn default_desktop_dir(home: &Path) -> PathBuf {
+    home.join("Library/Application Support/Claude")
+}
+
+/// Claude Desktop's data directory under `home`.
+// TODO(windows-port): detect the MSIX package's data directory.
+#[cfg(windows)]
+fn default_desktop_dir(home: &Path) -> PathBuf {
+    home.join("AppData").join("Local").join("Claude-Data")
+}
+
+#[cfg(unix)]
 fn exclude_from_time_machine(path: &Path) -> bool {
     Command::new("/usr/bin/tmutil")
         .arg("addexclusion")
@@ -218,7 +232,10 @@ fn exclude_from_time_machine(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
+    #[cfg(unix)]
+    use std::fs::DirBuilder;
+    #[cfg(unix)]
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 
     fn env_for(home: &Path, extra: &[(&str, &str)]) -> MapEnv {
         let mut m = MapEnv::new([("HOME", home.to_str().unwrap())]);
@@ -250,6 +267,7 @@ mod tests {
         assert_eq!(p.claude_config_dir, t.path().join(".claude"));
         assert_eq!(p.claude_json, t.path().join(".claude.json"));
         assert_eq!(p.secure_storage_dir, t.path().join(".claude"));
+        #[cfg(not(windows))]
         assert_eq!(
             p.desktop_dir,
             t.path().join("Library/Application Support/Claude")
@@ -295,6 +313,8 @@ mod tests {
         .unwrap()
     }
 
+    // TODO(windows-port): Windows twins once cma's home gets an owner-only ACL.
+    #[cfg(unix)]
     #[test]
     fn ensure_creates_0700_and_accepts_it() {
         let t = tempfile::tempdir().unwrap();
@@ -305,6 +325,7 @@ mod tests {
         p.ensure_cma_home().unwrap();
     }
 
+    #[cfg(unix)]
     #[test]
     fn symlinked_cma_home_rejected() {
         let t = tempfile::tempdir().unwrap();
@@ -319,6 +340,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn open_mode_cma_home_rejected() {
         let t = tempfile::tempdir().unwrap();

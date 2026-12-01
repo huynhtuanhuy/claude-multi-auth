@@ -14,7 +14,6 @@
 //! Interactive callers may ask; `--json` callers must pass `--replace`
 //! ([`Confirm::NonInteractive`] `force`).
 
-use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
@@ -64,16 +63,14 @@ fn export_dir(dir: &Path) -> Result<()> {
             what: "export dir (not a directory)",
             value: dir.display().to_string(),
         }),
-        Ok(m) if m.mode() & 0o777 != 0o700 => Err(Error::Invalid {
+        Ok(m) if crate::platform::file_mode(&m) & 0o777 != 0o700 => Err(Error::Invalid {
             what: "export dir (must be mode 0700; use a new directory)",
             value: dir.display().to_string(),
         }),
         Ok(_) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(dir)
-            .map_err(|e| Error::io(dir, e)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            crate::platform::create_private_dir_all(dir).map_err(|e| Error::io(dir, e))
+        }
         Err(e) => Err(Error::io(dir, e)),
     }
 }
@@ -345,6 +342,7 @@ mod tests {
     use crate::cli_target::testkit::*;
     use crate::sync::begin;
     use crate::sync::tests::add_account;
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
 
     fn opts(alias: Option<&str>, replace: bool) -> ImportOpts<'_> {
@@ -503,10 +501,12 @@ mod tests {
         assert!(!dir.exists());
         let files = export(&s, &dir, &keys, true).unwrap();
         assert_eq!(files.len(), 2);
+        #[cfg(unix)]
         assert_eq!(
             std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777,
             0o700
         );
+        #[cfg(unix)]
         for f in &files {
             assert_eq!(fsutil::existing_mode(f).unwrap(), Some(0o600));
         }
@@ -555,6 +555,8 @@ mod tests {
         );
     }
 
+    // TODO(windows-port): Windows twin once private files and dirs get an owner-only ACL.
+    #[cfg(unix)]
     #[test]
     fn export_dir_must_be_private() {
         let w = World::new();

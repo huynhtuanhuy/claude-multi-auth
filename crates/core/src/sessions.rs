@@ -350,7 +350,15 @@ mod tests {
         touch(&dd.join(format!("claude-code-sessions/{B}/{O1}/local_b.json")));
 
         let p = plan(&all_movable(), dd, A, B, O1, "20261028T000000Z").unwrap();
-        let rel = |x: &Path| x.strip_prefix(dd).unwrap().display().to_string();
+        let rel = |x: &Path| {
+            let r = x.strip_prefix(dd).unwrap().display().to_string();
+            // The expected paths below use `/`.
+            if cfg!(windows) {
+                r.replace('\\', "/")
+            } else {
+                r
+            }
+        };
         let mut got: Vec<(String, String)> =
             p.moves.iter().map(|(f, t)| (rel(f), rel(t))).collect();
         got.sort();

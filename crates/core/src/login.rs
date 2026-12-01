@@ -39,16 +39,24 @@
 //! login fails closed (`unsupported`), storing nothing.
 
 use std::collections::BTreeSet;
+#[cfg(target_os = "macos")]
 use std::ffi::OsString;
-use std::os::unix::fs::DirBuilderExt;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+#[cfg(target_os = "macos")]
+use std::path::Path;
+use std::path::PathBuf;
+#[cfg(unix)]
+use std::process::Command;
+use std::process::Stdio;
+#[cfg(unix)]
 use std::sync::Arc;
+#[cfg(unix)]
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(unix)]
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+#[cfg(target_os = "macos")]
 use zeroize::Zeroizing;
 
 use crate::account::{StoreOpts, store_credential};
@@ -63,7 +71,9 @@ use crate::identity::resolve;
 use crate::journal::{ActiveJournal, Journal};
 use crate::paths::Env;
 use crate::registry::AccountKind;
-use crate::secret::{CommandRunner, MemoryStore, ProcessRunner, SECURITY_PROGRAM, SecretStore};
+#[cfg(target_os = "macos")]
+use crate::secret::{CommandRunner, ProcessRunner, SECURITY_PROGRAM};
+use crate::secret::{MemoryStore, SecretStore};
 use crate::sync::begin;
 use crate::sync::{LiveState, Session};
 
@@ -118,11 +128,13 @@ impl ItemLister for MemoryStore {
     }
 }
 
+#[cfg(target_os = "macos")]
 /// `security dump-keychain` without `-a`/`-d`: attributes only. The output
 /// is kept in a zeroized buffer, parsed for `svce`/`acct`, never printed.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct DumpKeychainLister;
 
+#[cfg(target_os = "macos")]
 impl ItemLister for DumpKeychainLister {
     fn list(&self, prefix: &str) -> Result<Vec<(String, String)>> {
         let fail = |code, class| Error::ExternalTool {
@@ -356,7 +368,7 @@ pub fn login(
     let mut ms = ctx.now_ms();
     let dir = loop {
         let d = paths.cma_home.join(format!("{DIR_PREFIX}{ms}"));
-        match std::fs::DirBuilder::new().mode(0o700).create(&d) {
+        match crate::platform::create_private_dir(&d) {
             Ok(()) => break d,
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => ms += 1,
             Err(e) => return Err(Error::io(&d, e)),
@@ -598,6 +610,7 @@ fn write_new_grant_live(
     }
 }
 
+#[cfg(unix)]
 /// While a login runs, SIGINT sets a flag (the first Ctrl-C) or terminates
 /// (the second). signal-hook keeps its process-wide handler installed after
 /// the login's actions are unregistered, which would leave SIGINT ignored
@@ -605,6 +618,7 @@ fn write_new_grant_live(
 /// outside a login, takes the default action (terminate) instead.
 static SIGINT_DEFAULT: std::sync::Mutex<Option<Arc<AtomicBool>>> = std::sync::Mutex::new(None);
 
+#[cfg(unix)]
 /// The flag of the post-login default SIGINT action, registered once.
 fn sigint_default_flag() -> std::io::Result<Arc<AtomicBool>> {
     let mut g = SIGINT_DEFAULT.lock().unwrap_or_else(|e| e.into_inner());
@@ -638,6 +652,7 @@ impl LoginSpawner for ClaudeLoginSpawnerToStderr {
     }
 }
 
+#[cfg(unix)]
 fn spawn_login(cmd: &LoginCommand, stdout: Stdio) -> Result<LoginExit> {
     {
         use signal_hook::consts::SIGINT;
@@ -695,6 +710,14 @@ fn spawn_login(cmd: &LoginCommand, stdout: Stdio) -> Result<LoginExit> {
     }
 }
 
+// TODO(windows-port): run `claude auth login` and handle Ctrl-C on Windows.
+#[cfg(not(unix))]
+fn spawn_login(_cmd: &LoginCommand, _stdout: Stdio) -> Result<LoginExit> {
+    Err(Error::Unsupported(
+        "running `claude auth login` on Windows".into(),
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -705,6 +728,7 @@ mod tests {
     use crate::secret::Secret;
     use crate::sync::tests::{add_account, set_active};
     use std::cell::RefCell;
+    use std::path::Path;
 
     type Behave = Box<dyn Fn(&LoginCommand, &MemoryStore)>;
 
@@ -1162,6 +1186,7 @@ attributes:
         );
     }
 
+    #[cfg(target_os = "macos")]
     /// Real `security dump-keychain` (attributes only), dummy item in
     /// service `claude-multi-auth-test`. Run with
     /// `cargo test -p cma-core -- --ignored keychain`.
@@ -1347,6 +1372,7 @@ attributes:
         assert_eq!(login_dirs(&w), 0);
     }
 
+    #[cfg(unix)]
     #[test]
     fn default_sigint_is_restored_after_the_login_process() {
         // A harmless program stands in for `claude`.

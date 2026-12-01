@@ -6,10 +6,12 @@
 
 use std::fs::OpenOptions;
 use std::io::Read;
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+#[cfg(unix)]
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 use cma_core::login::{LoginOpts, login};
+use cma_core::platform;
 use serde::Deserialize;
 use serde_json::json;
 
@@ -80,31 +82,18 @@ fn args_error(path: &Path, why: impl std::fmt::Display) -> CliError {
 /// a symlink, and refused unless it is a regular file owned by the current
 /// user, readable by nobody else, and small.
 pub fn read_args_file(path: &Path) -> Result<LoginOpts, CliError> {
-    let nofollow = rustix::fs::OFlags::NOFOLLOW.bits() as i32;
-    let mut f = OpenOptions::new()
-        .read(true)
-        .custom_flags(nofollow)
-        .open(path)
-        .map_err(|e| {
-            if e.raw_os_error() == Some(rustix::io::Errno::LOOP.raw_os_error()) {
-                args_error(path, "is a symlink")
-            } else {
-                args_error(path, e)
-            }
-        })?;
+    let mut f = platform::open_nofollow(OpenOptions::new().read(true), path).map_err(|e| {
+        if platform::is_symlink_refusal(&e) {
+            args_error(path, "is a symlink")
+        } else {
+            args_error(path, e)
+        }
+    })?;
     let meta = f.metadata().map_err(|e| args_error(path, e))?;
     if !meta.is_file() {
         return Err(args_error(path, "is not a regular file"));
     }
-    if meta.uid() != rustix::process::getuid().as_raw() {
-        return Err(args_error(path, "is not owned by the current user"));
-    }
-    if meta.mode() & 0o077 != 0 {
-        return Err(args_error(
-            path,
-            format!("mode is {:o}; it must be 600", meta.mode() & 0o777),
-        ));
-    }
+    check_private(path, &meta)?;
     if meta.len() > ARGS_FILE_MAX {
         return Err(args_error(path, "is too large"));
     }
@@ -140,7 +129,34 @@ pub fn read_args_file(path: &Path) -> Result<LoginOpts, CliError> {
     })
 }
 
-#[cfg(test)]
+/// Refuse an args file not owned by the current user or readable by others.
+#[cfg(unix)]
+fn check_private(path: &Path, meta: &std::fs::Metadata) -> Result<(), CliError> {
+    if meta.uid() != rustix::process::getuid().as_raw() {
+        return Err(args_error(path, "is not owned by the current user"));
+    }
+    if meta.mode() & 0o077 != 0 {
+        return Err(args_error(
+            path,
+            format!("mode is {:o}; it must be 600", meta.mode() & 0o777),
+        ));
+    }
+    Ok(())
+}
+
+/// The owner and ACL of an args file cannot be checked here yet, so it is
+/// refused.
+// TODO(windows-port): check the owner SID and an owner-only ACL.
+#[cfg(not(unix))]
+fn check_private(path: &Path, _meta: &std::fs::Metadata) -> Result<(), CliError> {
+    Err(args_error(
+        path,
+        "its owner and access list cannot be checked on this system yet",
+    ))
+}
+
+// TODO(windows-port): Windows twins once args files are checked by ACL.
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;

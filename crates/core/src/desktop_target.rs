@@ -41,7 +41,6 @@
 //! for the CLI target; recovery of an interrupted Desktop op waits until
 //! Desktop is quit (see [`crate::sync::begin`]).
 
-use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -211,11 +210,7 @@ fn files_dir(paths: &crate::paths::Paths, uuid: &str) -> Result<PathBuf> {
 }
 
 fn ensure_private_dir(p: &Path) -> Result<()> {
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(p)
-        .map_err(|e| Error::io(p, e))
+    crate::platform::create_private_dir_all(p).map_err(|e| Error::io(p, e))
 }
 
 fn kc_key(uuid: &str, key: &str) -> String {
@@ -580,11 +575,7 @@ fn preflight(paths: &crate::paths::Paths) -> Result<()> {
             cfg.display()
         )));
     }
-    let dev = |p: &Path| {
-        std::fs::metadata(p)
-            .map(|m| m.dev())
-            .map_err(|e| Error::io(p, e))
-    };
+    let dev = |p: &Path| crate::platform::volume_id(p).map_err(|e| Error::io(p, e));
     if dev(&paths.desktop_dir)? != dev(&paths.cma_home)? {
         return Err(Error::Unsupported(format!(
             "Claude Desktop's data ({}) and cma's home ({}) are on different volumes; cma moves Desktop logins and needs both on one",

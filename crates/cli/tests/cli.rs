@@ -1324,6 +1324,8 @@ fn help_describes_every_subcommand_and_argument() {
     assert!(help(&["resolve-journal"]).contains("--yes"));
 }
 
+// TODO(windows-port): Windows twin with the real profile folder.
+#[cfg(unix)]
 #[test]
 fn test_backend_refuses_the_real_home_and_claude_dirs() {
     let real = nix::unistd::User::from_uid(nix::unistd::getuid())
@@ -1537,6 +1539,8 @@ fn waiting_for_another_processs_refresh_is_announced() {
     assert_eq!(w.live_oauth(), oauth("B"));
 }
 
+// TODO(windows-port): Windows twin once cma's home gets an owner-only ACL.
+#[cfg(unix)]
 #[test]
 fn existing_registry_from_the_dev_harness_loads_unchanged() {
     // The registry shape written by the earlier developer harness.
@@ -1611,6 +1615,8 @@ fn test_backend_refuses_the_real_cma_home() {
     assert!(!Path::new(&w.home).join(".claude-multi-auth").exists());
 }
 
+// TODO(windows-port): Windows twin once args files are checked by ACL.
+#[cfg(unix)]
 #[test]
 fn login_args_file_options_are_used_literally() {
     use std::os::unix::fs::PermissionsExt;

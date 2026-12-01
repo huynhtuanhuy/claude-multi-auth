@@ -56,7 +56,6 @@ use std::cell::Cell;
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io::ErrorKind;
 use std::marker::PhantomData;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
@@ -121,15 +120,17 @@ pub fn account_lock_held_here() -> bool {
 /// Open `path` (0600, no symlink) and take an exclusive `flock` on it,
 /// polling until `timeout`; `what` names it in [`Error::Locked`].
 fn flock_timeout(path: &Path, timeout: Duration, what: &str) -> Result<File> {
-    let file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .mode(0o600)
-        .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
-        .open(path)
-        .map_err(|e| Error::io(path, e))?;
+    let file = crate::platform::open_nofollow(
+        crate::platform::private_file_options(
+            OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create(true)
+                .truncate(false),
+        ),
+        path,
+    )
+    .map_err(|e| Error::io(path, e))?;
     let deadline = std::time::Instant::now() + timeout;
     loop {
         match file.try_lock() {
@@ -274,11 +275,7 @@ impl AccountLock {
             "lock order: at most one per-account lock per thread"
         );
         let dir = account_locks_dir(paths);
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&dir)
-            .map_err(|e| Error::io(&dir, e))?;
+        crate::platform::create_private_dir_all(&dir).map_err(|e| Error::io(&dir, e))?;
         let file = flock_timeout(
             &account_lock_path(paths, key),
             timeout,
@@ -393,8 +390,7 @@ impl StorageLockAcquirer for ClaudeStorageLock {
 /// and (normally) mtime.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Stamp {
-    dev: u64,
-    ino: u64,
+    id: crate::platform::FileId,
     mtime: SystemTime,
 }
 
@@ -404,8 +400,7 @@ fn stamp(path: &Path) -> std::io::Result<Stamp> {
         return Err(std::io::Error::new(ErrorKind::NotADirectory, "not a dir"));
     }
     Ok(Stamp {
-        dev: m.dev(),
-        ino: m.ino(),
+        id: crate::platform::file_identity(path, &m)?,
         mtime: m.modified()?,
     })
 }
@@ -415,7 +410,7 @@ fn age(t: SystemTime) -> Duration {
 }
 
 fn touch_dir(path: &Path, when: SystemTime) -> std::io::Result<()> {
-    File::open(path)?.set_modified(when)
+    crate::platform::set_dir_mtime(path, when)
 }
 
 /// Remove a stale lock only if it still has the stamp that was judged stale.
@@ -1063,6 +1058,7 @@ pub(crate) mod tests {
         let f = account_lock_path(&paths, "A::oA");
         assert!(f.starts_with(account_locks_dir(&paths)));
         assert!(!f.to_string_lossy().contains("::"));
+        #[cfg(unix)]
         assert_eq!(crate::fsutil::existing_mode(&f).unwrap(), Some(0o600));
     }
 

@@ -45,13 +45,17 @@ pub const DIR_ENV: &str = "CMA_FAKE_DIR";
 /// dir and its secure-storage dir all lie outside the real home directory
 /// (from the password database, never from `HOME`): otherwise it would
 /// rewrite the real `~/.claude.json` and take the real `.storage-write`
-/// lock. A lookup failure refuses too.
+/// lock. A lookup failure refuses too. On Windows the real home is the
+/// profile folder the shell reports, not `USERPROFILE` or `HOME`.
 pub fn check_isolated(paths: &Paths) -> std::result::Result<(), CliError> {
+    #[cfg(unix)]
     let real = nix::unistd::User::from_uid(nix::unistd::getuid())
         .ok()
         .flatten()
-        .map(|u| u.dir)
-        .ok_or_else(|| {
+        .map(|u| u.dir);
+    #[cfg(windows)]
+    let real = dirs::home_dir();
+    let real = real.ok_or_else(|| {
             CliError::new(
                 "invalid",
                 "CMA_SECRET_BACKEND=fake: could not look up the real home directory, so isolation cannot be checked",
@@ -484,9 +488,15 @@ mod tests {
             e.message
         );
         // A path that does not exist yet, reached through a symlink.
-        let link = t.path().join("link");
-        std::os::unix::fs::symlink(&real, &link).unwrap();
-        let via = link.join("not-yet");
-        assert!(check_isolated_from(&paths(&[("HOME", via.to_str().unwrap())]), &real).is_err());
+        // TODO(windows-port): the same through a junction on Windows.
+        #[cfg(unix)]
+        {
+            let link = t.path().join("link");
+            std::os::unix::fs::symlink(&real, &link).unwrap();
+            let via = link.join("not-yet");
+            assert!(
+                check_isolated_from(&paths(&[("HOME", via.to_str().unwrap())]), &real).is_err()
+            );
+        }
     }
 }

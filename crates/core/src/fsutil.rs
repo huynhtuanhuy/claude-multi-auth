@@ -1,19 +1,15 @@
 //! Atomic file replacement and symlink-safe reads.
 
-use std::fs::{File, OpenOptions};
+use std::fs::OpenOptions;
 use std::io::{ErrorKind, Read, Write};
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 
 use crate::error::{Error, Result};
-
-fn nofollow() -> i32 {
-    rustix::fs::OFlags::NOFOLLOW.bits() as i32
-}
+use crate::platform;
 
 fn map_open_err(path: &Path, e: std::io::Error) -> Error {
     // ELOOP: the final component is a symlink and O_NOFOLLOW refused it.
-    if e.raw_os_error() == Some(rustix::io::Errno::LOOP.raw_os_error()) {
+    if platform::is_symlink_refusal(&e) {
         Error::Symlink(path.to_path_buf())
     } else {
         Error::io(path, e)
@@ -23,11 +19,7 @@ fn map_open_err(path: &Path, e: std::io::Error) -> Error {
 /// Read a file without following a symlink at its final component.
 /// Missing file ⇒ `None`.
 pub fn read_nofollow(path: &Path) -> Result<Option<Vec<u8>>> {
-    let mut f = match OpenOptions::new()
-        .read(true)
-        .custom_flags(nofollow())
-        .open(path)
-    {
+    let mut f = match platform::open_nofollow(OpenOptions::new().read(true), path) {
         Ok(f) => f,
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(map_open_err(path, e)),
@@ -41,7 +33,7 @@ pub fn read_nofollow(path: &Path) -> Result<Option<Vec<u8>>> {
 pub fn existing_mode(path: &Path) -> Result<Option<u32>> {
     match std::fs::symlink_metadata(path) {
         Ok(m) if m.file_type().is_symlink() => Err(Error::Symlink(path.to_path_buf())),
-        Ok(m) => Ok(Some(m.mode() & 0o7777)),
+        Ok(m) => Ok(Some(platform::file_mode(&m) & 0o7777)),
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
         Err(e) => Err(Error::io(path, e)),
     }
@@ -66,15 +58,11 @@ pub fn atomic_write_mode(path: &Path, bytes: &[u8], mode: u32) -> Result<()> {
         .prefix(".cma-tmp-")
         .tempfile_in(dir)
         .map_err(|e| Error::io(dir, e))?;
-    tmp.as_file()
-        .set_permissions(std::fs::Permissions::from_mode(mode))
-        .map_err(|e| Error::io(tmp.path(), e))?;
+    platform::set_file_mode(tmp.as_file(), mode).map_err(|e| Error::io(tmp.path(), e))?;
     tmp.write_all(bytes).map_err(|e| Error::io(path, e))?;
     tmp.as_file().sync_all().map_err(|e| Error::io(path, e))?;
     tmp.persist(path).map_err(|e| Error::io(path, e.error))?;
-    File::open(dir)
-        .and_then(|d| d.sync_all())
-        .map_err(|e| Error::io(dir, e))?;
+    platform::fsync_dir(dir).map_err(|e| Error::io(dir, e))?;
     Ok(())
 }
 
@@ -90,9 +78,7 @@ pub fn remove_file_durable(path: &Path) -> Result<bool> {
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    File::open(dir)
-        .and_then(|d| d.sync_all())
-        .map_err(|e| Error::io(dir, e))?;
+    platform::fsync_dir(dir).map_err(|e| Error::io(dir, e))?;
     Ok(existed)
 }
 
@@ -100,6 +86,8 @@ pub fn remove_file_durable(path: &Path) -> Result<bool> {
 mod tests {
     use super::*;
 
+    // TODO(windows-port): Windows twin once private files get an owner-only ACL.
+    #[cfg(unix)]
     #[test]
     fn new_file_is_0600() {
         let t = tempfile::tempdir().unwrap();
@@ -109,8 +97,10 @@ mod tests {
         assert_eq!(existing_mode(&p).unwrap(), Some(0o600));
     }
 
+    #[cfg(unix)]
     #[test]
     fn replace_preserves_mode() {
+        use std::os::unix::fs::PermissionsExt;
         let t = tempfile::tempdir().unwrap();
         let p = t.path().join("a.json");
         std::fs::write(&p, b"old").unwrap();
@@ -122,6 +112,8 @@ mod tests {
         assert_eq!(std::fs::read_dir(t.path()).unwrap().count(), 1);
     }
 
+    // TODO(windows-port): Windows twin with a reparse point.
+    #[cfg(unix)]
     #[test]
     fn symlink_target_refused() {
         let t = tempfile::tempdir().unwrap();

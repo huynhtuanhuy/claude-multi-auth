@@ -23,7 +23,7 @@ doc = false
 # `claude auth login`, selected with CMA_SECRET_BACKEND=fake. For this
 # crate's integration tests only (enabled through the dev-dependency on
 # itself below); a release build refuses to compile with it.
-test-backends = ["dep:nix"]
+test-backends = ["dep:nix", "dep:dirs"]
 
 [dependencies]
 cma-core.workspace = true
@@ -32,17 +32,25 @@ serde.workspace = true
 serde_json.workspace = true
 dialoguer = { version = "0.12.0", default-features = false }
 ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }
+
+[target.'cfg(unix)'.dependencies]
 # O_NOFOLLOW and getuid() for `login --args-file` (already in the tree
 # through cma-core).
 rustix = { version = "1.1.4", features = ["process", "fs"] }
 # Passwd home lookup for the test backend's isolation check (no unsafe here).
 nix = { version = "0.31.3", default-features = false, features = ["user"], optional = true }
 
+[target.'cfg(windows)'.dependencies]
+# The real profile folder for the test backend's isolation check.
+dirs = { workspace = true, optional = true }
+
 [dev-dependencies]
 cma = { path = ".", features = ["test-backends"] }
-nix = { version = "0.31.3", default-features = false, features = ["user"] }
 assert_cmd.workspace = true
 tempfile.workspace = true
+
+[target.'cfg(unix)'.dev-dependencies]
+nix = { version = "0.31.3", default-features = false, features = ["user"] }
 
 [lints]
 workspace = true
